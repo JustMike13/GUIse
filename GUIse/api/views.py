@@ -20,5 +20,5 @@ def create_script(request):
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 @api_view(['GET'])
-def run_command(request):
-    return Response(command_executor.run_command())
+def run_command(request, pk):
+    return Response(command_executor.run_command(pk))
