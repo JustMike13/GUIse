@@ -1,0 +1,159 @@
+mod choice;
+mod config;
+mod editor;
+mod fields;
+mod icons;
+mod layout;
+mod runner;
+mod settings;
+mod terminal;
+mod watcher;
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use notify::RecommendedWatcher;
+use tauri::{Emitter, Manager, State};
+
+use config::{Condition, ConfigSet};
+use settings::{AppSettings, LoadedSettings};
+
+const CONFIGS_CHANGED_EVENT: &str = "configs-changed";
+
+struct AppState {
+    settings: Mutex<LoadedSettings>,
+    settings_file: PathBuf,
+    config_root: PathBuf,
+    // Held so the watch stays alive for the app's lifetime.
+    _watcher: Mutex<Option<RecommendedWatcher>>,
+}
+
+impl AppState {
+    fn max_columns(&self) -> u32 {
+        self.settings.lock().unwrap().settings.max_columns
+    }
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> LoadedSettings {
+    state.settings.lock().unwrap().clone()
+}
+
+// Writes GUIse.settings.json and applies the values now. The config folder takes effect after restart.
+#[tauri::command]
+fn save_app_settings(state: State<AppState>, settings: AppSettings) -> Result<(), String> {
+    settings::save(&state.settings_file, &settings)?;
+    *state.settings.lock().unwrap() = LoadedSettings { settings, error: None };
+    Ok(())
+}
+
+#[tauri::command]
+fn load_configs(state: State<AppState>) -> ConfigSet {
+    load_set(&state.config_root, state.max_columns())
+}
+
+// Loads configs and computes the dashboard layout for the current settings.
+fn load_set(root: &Path, max_columns: u32) -> ConfigSet {
+    let mut set = config::load_folder(root);
+    config::add_layout(&mut set, max_columns);
+    set
+}
+
+#[tauri::command]
+fn read_config(state: State<AppState>, file: String) -> Result<String, String> {
+    editor::read(&state.config_root, Path::new(&file))
+}
+
+#[tauri::command]
+fn save_config(state: State<AppState>, file: String, text: String) -> Result<(), String> {
+    editor::save(&state.config_root, Path::new(&file), &text)
+}
+
+#[tauri::command]
+fn save_config_as(state: State<AppState>, dir: String, name: String, text: String) -> Result<String, String> {
+    editor::save_as(&state.config_root, Path::new(&dir), &name, &text)
+        .map(|file| file.to_string_lossy().into_owned())
+}
+
+// Runs a settings field's `get` command and returns its output.
+#[tauri::command]
+async fn read_field(base_dir: String, command: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || fields::read(Path::new(&base_dir), &command))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+}
+
+// Runs a settings field's `set` command with the new value.
+#[tauri::command]
+async fn write_field(base_dir: String, command: String, value: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fields::write(Path::new(&base_dir), &command, &value))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+}
+
+// Picks the first option whose condition holds; the last option is the fallback.
+#[tauri::command]
+async fn choose_option(base_dir: String, conditions: Vec<Option<Condition>>) -> usize {
+    let fallback = conditions.len().saturating_sub(1);
+    tauri::async_runtime::spawn_blocking(move || choice::choose(Path::new(&base_dir), &conditions))
+        .await
+        .unwrap_or(fallback)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(terminal::Terminals::default())
+        .setup(|app| {
+            let dir = settings::exe_dir();
+            let settings_file = dir.join(settings::SETTINGS_FILE);
+            let loaded = settings::load(&settings_file);
+            if let Some(error) = &loaded.error {
+                eprintln!("GUIse settings: {error}");
+            }
+            let config_root = settings::resolve_folder(&dir, &loaded.settings.config_folder);
+
+            // State is managed before the watcher starts, so its callback can read the current settings.
+            app.manage(AppState {
+                settings: Mutex::new(loaded),
+                settings_file,
+                config_root: config_root.clone(),
+                _watcher: Mutex::new(None),
+            });
+
+            let handle = app.handle().clone();
+            let watcher = match watcher::watch(&config_root, move || {
+                let state = handle.state::<AppState>();
+                let set = load_set(&state.config_root, state.max_columns());
+                let _ = handle.emit(CONFIGS_CHANGED_EVENT, set);
+            }) {
+                Ok(watcher) => Some(watcher),
+                Err(e) => {
+                    eprintln!("config watcher not started: {e}");
+                    None
+                }
+            };
+            *app.state::<AppState>()._watcher.lock().unwrap() = watcher;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_app_settings,
+            load_configs,
+            read_field,
+            write_field,
+            icons::read_icon,
+            choose_option,
+            read_config,
+            save_config,
+            save_config_as,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            terminal::terminal_kill,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

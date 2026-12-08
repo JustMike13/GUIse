@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GUIse</title>
+    <script type="module" src="/src/main.ts" defer></script>
+  </head>
+
+  <body>
+    <div class="app">
+      <nav class="sidebar" aria-label="Main">
+        <button class="nav-item active" data-view="dashboard">Dashboard</button>
+        <button class="nav-item" data-view="settings">Settings</button>
+      </nav>
+
+      <div class="workspace">
+        <div class="tabbar" id="tabbar">
+          <div class="tab active" data-tab="home" role="tab">Home</div>
+        </div>
+
+        <main class="content">
+          <section class="view active" id="view-dashboard">
+            <h1>Dashboard</h1>
+            <div class="dashboard" id="dashboard"></div>
+          </section>
+
+          <section class="view" id="view-settings">
+            <h1>Settings</h1>
+            <div class="settings" id="settings"></div>
+          </section>
+
+          <section class="view view-tabs" id="view-tabs">
+            <div class="tab-host" id="tab-host"></div>
+          </section>
+        </main>
+      </div>
+    </div>
+  </body>
+</html>
