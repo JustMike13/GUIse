@@ -321,6 +321,7 @@ mod tests {
             env: BTreeMap::new(),
             target: None,
             on_close: OnClose::Kill,
+            background: false,
         };
         let base = Path::new(env!("CARGO_MANIFEST_DIR"));
         let cmd = runner::shell_command(&run, base).unwrap();

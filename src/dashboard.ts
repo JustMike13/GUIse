@@ -167,6 +167,7 @@ function menuChoices(entry: ConfigEntry, kind: TabConfig | ButtonConfig, ctx: Co
       env: {},
       target: item.target,
       onClose: "kill",
+      background: false,
     };
     choices.push({
       kind: "item",

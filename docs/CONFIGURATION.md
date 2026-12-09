@@ -97,6 +97,7 @@ Used by buttons, tab `terminal`, subtab nodes, and menu items.
 | `env` | object of strings | Extra environment variables for the shell. |
 | `target` | string | Absent or `"new"` opens a new tab. Any other value names an existing tab to reuse. |
 | `onClose` | `"kill"` or `"keep"` | Default `"kill"`: closing the tab ends the process. `"keep"`: the process keeps running. |
+| `background` | boolean | Default `false`. `true` starts the command with no terminal and no tab; `target` and `onClose` are ignored. Buttons only: tab `terminal`, subtab nodes, and refs to such buttons reject it. |
 
 ### Tab
 
@@ -109,7 +110,7 @@ Used by buttons, tab `terminal`, subtab nodes, and menu items.
 
 Subtab nodes:
 
-- Ref node: `{ "ref": "<id or path>" }`. The id is tried first, then the path, with or without `.json`. The target must be a button with a single `run`. Its relative `cwd` resolves from the target's folder.
+- Ref node: `{ "ref": "<id or path>" }`. The id is tried first, then the path, with or without `.json`. The target must be a button with a single `run` that opens a terminal (no `background`). Its relative `cwd` resolves from the target's folder.
 - Inline node: a Run object. Relative paths resolve from the tab's folder.
 
 Tabs have no Refresh menu item by default.

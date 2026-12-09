@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { findConfig, folderOf, type ConfigSet, type Run, type TabEntry } from "./configs";
 import { renderIcon } from "./icons";
 import { TerminalPane } from "./terminal";
@@ -90,8 +91,12 @@ export interface RunRequest {
   baseDir: string;
 }
 
-// A run opens in a new tab, or as a subtab of the open tab named by its `target`.
+// Background runs start with no terminal. Other runs open in a new tab, or as a subtab of the tab named by `target`.
 export function openRun({ run, title, icon, color, baseDir }: RunRequest): void {
+  if (run.background) {
+    void invoke("run_background", { run, baseDir }).catch((error) => console.warn(`${title}: ${String(error)}`));
+    return;
+  }
   const spec: SubtabSpec = { label: run.name ?? title, run, baseDir };
   const target = run.target?.trim();
   if (target && target !== "new") {

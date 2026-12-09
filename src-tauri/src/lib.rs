@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use notify::RecommendedWatcher;
 use tauri::{Emitter, Manager, State};
 
-use config::{Condition, ConfigSet};
+use config::{Condition, ConfigSet, Run};
 use settings::{AppSettings, LoadedSettings};
 
 const CONFIGS_CHANGED_EVENT: &str = "configs-changed";
@@ -100,6 +100,12 @@ async fn choose_option(base_dir: String, conditions: Vec<Option<Condition>>) -> 
         .unwrap_or(fallback)
 }
 
+// Starts a button's run with no terminal and returns without waiting for it.
+#[tauri::command]
+fn run_background(run: Run, base_dir: String) -> Result<(), String> {
+    runner::spawn_background(&run, Path::new(&base_dir))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -145,6 +151,7 @@ pub fn run() {
             write_field,
             icons::read_icon,
             choose_option,
+            run_background,
             read_config,
             save_config,
             save_config_as,

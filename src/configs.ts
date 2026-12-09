@@ -7,6 +7,7 @@ export interface Run {
   env: Record<string, string>;
   target: string | null;
   onClose: "kill" | "keep";
+  background: boolean;
 }
 
 export type SubtabNode = { ref: string } | Run;

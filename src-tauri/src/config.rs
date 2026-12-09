@@ -32,6 +32,9 @@ pub struct Run {
     pub target: Option<String>,
     #[serde(default)]
     pub on_close: OnClose,
+    // Starts with no terminal or tab. Only buttons may set this.
+    #[serde(default)]
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -450,8 +453,10 @@ fn check_ref(reference: &str, index: &HashMap<&str, usize>, candidates: &[Candid
     let i = resolve_ref(reference, index)
         .ok_or_else(|| format!("subtab ref '{reference}' does not match any config id or path"))?;
     match &candidates[i].kind {
-        ConfigKind::Button(Button { action: ButtonAction::Run(_), .. }) => Ok(()),
-        _ => Err(format!("subtab ref '{reference}' must point to a button with a single run")),
+        ConfigKind::Button(Button { action: ButtonAction::Run(run), .. }) if !run.background => Ok(()),
+        _ => Err(format!(
+            "subtab ref '{reference}' must point to a button with a single run that opens a terminal"
+        )),
     }
 }
 
@@ -561,6 +566,7 @@ fn parse_tab(value: Value) -> Result<(Option<String>, ConfigKind), String> {
     let content = match (raw.terminal, raw.subtabs) {
         (Some(run), None) => {
             validate_run(&run)?;
+            reject_background(&run)?;
             TabContent::Terminal(run)
         }
         (None, Some(nodes)) => {
@@ -596,6 +602,7 @@ fn parse_subtab(value: Value) -> Result<SubtabNode, String> {
     }
     let run: Run = serde_json::from_value(value).map_err(|e| format!("subtab terminal: {e}"))?;
     validate_run(&run)?;
+    reject_background(&run)?;
     Ok(SubtabNode::Inline(run))
 }
 
@@ -630,6 +637,14 @@ fn validate_run(run: &Run) -> Result<(), String> {
         require_text(target, "target")?;
     }
     Ok(())
+}
+
+fn reject_background(run: &Run) -> Result<(), String> {
+    if run.background {
+        Err("background is only valid for buttons".into())
+    } else {
+        Ok(())
+    }
 }
 
 fn validate_condition(when: &Condition) -> Result<(), String> {
@@ -782,6 +797,31 @@ mod tests {
             ButtonAction::Options(options) => assert_eq!(options.len(), 4),
             other => panic!("expected options, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn background_is_limited_to_buttons() {
+        let button = parse_button(r#"{ "name": "Ping", "run": { "command": "x", "background": true } }"#);
+        match button.action {
+            ButtonAction::Run(run) => assert!(run.background),
+            other => panic!("expected run, got {other:?}"),
+        }
+        let plain = parse_button(r#"{ "name": "Plain", "run": { "command": "x" } }"#);
+        match plain.action {
+            ButtonAction::Run(run) => assert!(!run.background),
+            other => panic!("expected run, got {other:?}"),
+        }
+        assert!(parse_config(r#"{ "name": "T", "terminal": { "command": "a", "background": true } }"#).is_err());
+        assert!(parse_config(r#"{ "name": "T", "subtabs": [ { "command": "a", "background": true } ] }"#).is_err());
+    }
+
+    #[test]
+    fn subtab_ref_to_background_button_is_rejected() {
+        let dir = TestDir::new();
+        dir.write("bg.json", r#"{ "id": "bg", "name": "BG", "run": { "command": "a", "background": true } }"#);
+        dir.write("tab.json", r#"{ "name": "T", "subtabs": [ { "ref": "bg" } ] }"#);
+        let set = dir.load();
+        assert!(set.errors.iter().any(|e| e.message.contains("subtab ref 'bg'")), "{:?}", set.errors);
     }
 
     #[test]

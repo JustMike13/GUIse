@@ -1,7 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::thread;
 
 use portable_pty::CommandBuilder;
 
+use crate::choice;
 use crate::config::Run;
 
 #[cfg(windows)]
@@ -14,15 +17,8 @@ pub fn shell_command(run: &Run, base: &Path) -> Result<CommandBuilder, String> {
     if run.command.trim().is_empty() {
         return Err("command is empty".into());
     }
-    let cwd = match &run.cwd {
-        Some(dir) => base.join(dir),
-        None => base.to_path_buf(),
-    };
-    if !cwd.is_dir() {
-        return Err(format!("working folder not found: {}", cwd.display()));
-    }
     let mut cmd = CommandBuilder::new_default_prog();
-    cmd.cwd(cwd);
+    cmd.cwd(working_dir(run, base)?);
     for (key, value) in &run.env {
         cmd.env(key, value);
     }
@@ -32,6 +28,37 @@ pub fn shell_command(run: &Run, base: &Path) -> Result<CommandBuilder, String> {
 /// The command followed by Enter, ready to write into the shell.
 pub fn input_line(run: &Run) -> String {
     format!("{}{}", run.command, ENTER)
+}
+
+/// Starts the command through the system shell with no terminal. Does not wait for it to finish.
+pub fn spawn_background(run: &Run, base: &Path) -> Result<(), String> {
+    if run.command.trim().is_empty() {
+        return Err("command is empty".into());
+    }
+    let mut child = choice::shell(&run.command)
+        .current_dir(working_dir(run, base)?)
+        .envs(&run.env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // Reaps the child when it exits so it does not linger as a zombie.
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn working_dir(run: &Run, base: &Path) -> Result<PathBuf, String> {
+    let cwd = match &run.cwd {
+        Some(dir) => base.join(dir),
+        None => base.to_path_buf(),
+    };
+    if !cwd.is_dir() {
+        return Err(format!("working folder not found: {}", cwd.display()));
+    }
+    Ok(cwd)
 }
 
 #[cfg(test)]
@@ -50,6 +77,7 @@ mod tests {
             env: BTreeMap::new(),
             target: None,
             on_close: OnClose::Kill,
+            background: false,
         }
     }
 
