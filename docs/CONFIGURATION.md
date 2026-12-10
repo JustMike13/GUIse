@@ -202,7 +202,7 @@ The layout is computed in `src-tauri\src\layout.rs`, per section:
 4. A chunk with any column greater than `maxColumns` is compacted to columns 1 to n, dropping gaps.
 5. Otherwise the chunk keeps its columns. A lone button at column 3 leaves columns 1 and 2 empty.
 6. Buttons without `row` take the first free cell, scanning rows top to bottom and columns left to right, never beyond `maxColumns`. A button with `col` but no `row` uses the first row where that column is free.
-7. Rows with no buttons are not rendered. Empty columns inside a rendered row stay as space.
+7. Rows with no buttons are not rendered. Empty columns inside a rendered row stay as space. A skipped row number is kept for unplaced buttons (rule 6) to fill first, so a button on row 3 stays on row 3 when rows 1 and 2 have buttons.
 8. Equal-spacing sections ignore `row` and `col`. Buttons in priority order fill rows of up to `maxColumns`, each row centered with even gaps.
 
 Changing `maxColumns` or button size in settings updates the grid without a restart.

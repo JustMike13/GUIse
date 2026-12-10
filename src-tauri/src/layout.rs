@@ -29,8 +29,14 @@ pub fn place(slots: &[Slot], max_columns: u32) -> Vec<Cell> {
         }
     }
 
+    // Unplaced buttons can fill at most one empty row each.
+    let mut placeholders = order.iter().filter(|&&i| slots[i].row.is_none()).count();
     let mut grid: Vec<Vec<Option<usize>>> = Vec::new();
-    for group in explicit.values_mut() {
+    for (&row, group) in explicit.iter_mut() {
+        while placeholders > 0 && grid.len() + 1 < row as usize {
+            grid.push(vec![None; max]);
+            placeholders -= 1;
+        }
         group.sort_by_key(|&i| col_of(slots[i]));
         for (k, chunk) in group.chunks(max).enumerate() {
             let cols: Vec<usize> = chunk.iter().map(|&i| col_of(slots[i]) as usize).collect();
@@ -224,6 +230,17 @@ mod tests {
     fn column_beyond_max_compacts_chunk() {
         let cells = place(&[slot(None, Some(1), Some(2)), slot(None, Some(1), Some(6))], 4);
         assert_eq!(cells, vec![cell(1, 1), cell(1, 2)]);
+    }
+
+    #[test]
+    fn unplaced_buttons_fill_gap_rows_before_a_later_row_number() {
+        let mut slots = vec![slot(None, Some(3), Some(3))];
+        slots.extend((0..5).map(|_| slot(None, None, None)));
+        let cells = place(&slots, 4);
+        assert_eq!(
+            cells,
+            vec![cell(3, 3), cell(1, 1), cell(1, 2), cell(1, 3), cell(1, 4), cell(2, 1)]
+        );
     }
 
     #[test]
