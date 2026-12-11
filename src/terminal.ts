@@ -49,10 +49,32 @@ export class TerminalPane {
       scrollback: 5000,
       fontFamily: "Consolas, 'Cascadia Mono', monospace",
       fontSize: 14,
-      theme: { background: "#1e1e1e", foreground: "#e6e6e6" },
+      // Colors set on the settings page are inline on the root; without them the terminal keeps its dark default.
+      theme: {
+        background: document.documentElement.style.getPropertyValue("--bg").trim() || "#1e1e1e",
+        foreground: document.documentElement.style.getPropertyValue("--fg").trim() || "#e6e6e6",
+      },
     });
     this.term.loadAddon(this.fit);
     this.term.open(this.element);
+
+    this.term.attachCustomKeyEventHandler((event) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey) return true;
+      const key = event.key.toLowerCase();
+      if (key === "v") {
+        // Returning false lets the browser fire its native paste event, which xterm handles.
+        return false;
+      }
+      if (key === "c" && (event.shiftKey || this.term.hasSelection())) {
+        if (event.type === "keydown") {
+          event.preventDefault();
+          const text = this.term.getSelection();
+          if (text) void navigator.clipboard.writeText(text).catch(() => {});
+        }
+        return false;
+      }
+      return true;
+    });
 
     this.term.onData((data) => {
       if (this.opened && !this.finished) void invoke("terminal_write", { id: this.id, data }).catch(() => {});
@@ -111,6 +133,8 @@ export class TerminalPane {
         rows: this.term.rows,
       });
       this.opened = true;
+      // Resizes made before the PTY existed were dropped, so send the current size once.
+      await invoke("terminal_resize", { id: this.id, cols: this.term.cols, rows: this.term.rows }).catch(() => {});
     } catch (error) {
       this.finished = true;
       this.term.writeln(`\r\n[failed to start: ${String(error)}]`);

@@ -37,11 +37,29 @@ interface Context {
   refresh: () => void;
 }
 
-export async function loadAppSettings(): Promise<AppSettings> {
+export interface StartupSettings {
+  settings: AppSettings;
+  error: string | null;
+}
+
+export async function loadAppSettings(): Promise<StartupSettings> {
   const loaded = await invoke<LoadedSettings>("get_settings");
-  if (loaded.error) console.warn(`GUIse settings: ${loaded.error}`);
   // Rust omits "colors" when it is empty.
-  return { ...loaded.settings, colors: loaded.settings.colors ?? {} };
+  const settings = { ...loaded.settings, colors: loaded.settings.colors ?? {} };
+  return { settings, error: loaded.error };
+}
+
+// No messages hides the notice box.
+export function renderNotices(messages: string[]): void {
+  const box = document.getElementById("notices")!;
+  box.replaceChildren(
+    ...messages.map((message) => {
+      const line = document.createElement("div");
+      line.textContent = message;
+      return line;
+    }),
+  );
+  box.hidden = messages.length === 0;
 }
 
 export function renderDashboard(

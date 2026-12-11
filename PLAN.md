@@ -1,125 +1,33 @@
-# GUIse: config-driven terminal launcher (plan v3)
+# GUIse: code review issues
 
-Tauri 2 desktop app (Rust backend, TypeScript UI, xterm.js, portable-pty). Scaffolded directly in this folder, no subfolder. Every button, tab, menu, section, and settings page comes from JSON configs in a folder (default `configs/` next to the exe, movable, for example to OneDrive). Dashboard layout is computed by a pure Rust module that is unit-tested.
+Found in the full code review of v0.2 (frontend `tsc` clean, clippy clean). Ordered by priority.
 
-## Requirements (collected so far)
+## High
 
-- Terminals: embedded tabs. A tab holds one terminal, or a group of subtabs (one terminal each).
-- Config folder is read recursively. Each config is one JSON file. Subfolders group configs with their scripts.
-- Right-click menu per config: Edit (default, can be disabled) and Refresh (default for multi-option configs). Custom items are name plus action. `none`, `false`, or `0` disables a default item.
-- Settings page: left list of settings tabs, collapsible sections, fields with `get` and `set` commands, optional save (per field, per section, or global). Built-in "GUIse settings" tab holds app behavior and one field per UI color.
-- Multi-option buttons: ordered options; each option except the last has a condition; the first true condition wins.
-- Icons: bundled icon names, emoji, or image files by path (scaled to fit).
-- Sections defined in `guise.sections.json`. Priority within a section. `Others` always last.
-- Layout: absolute columns, hidden empty rows, overflow wrap, compaction, equal-spacing sections, global `maxColumns` and button size settings.
+- [x] **`cmd /C` quoting.** `shell()` in `src-tauri/src/choice.rs` builds `/C {command}`. A command that starts with a quote and has more than two quotes loses its first and last quote (`"C:\Program Files\x.exe" "arg"` breaks). Affects `when`, background runs, settings `get`/`set`. Fix: `/S /C "{command}"` via `raw_arg`.
+- [x] **Errors only go to the console.** `set.errors` and the settings load error use `console.warn` / `eprintln!` (`src/main.ts`, `src/dashboard.ts`, `src-tauri/src/lib.rs`). Release builds have no console, so invalid configs vanish and invalid settings silently reset. Show them in the UI.
+- [x] **Terminal sessions never reaped.** In `src-tauri/src/terminal.rs` the exit thread only emits an event, and a `keep` close leaves a detached session in the map forever (PTY master, writer, output thread). Remove the entry when the process exits.
+- [x] **Fresh clone cannot build.** `tauri.conf.json` bundles `../configs/`, but `configs/` is untracked. Commit `configs/examples` or make the resource optional.
 
-## Config shapes (JSON, one file per config)
+## Medium
 
-- **Common:** `id` (optional, unique; defaults to relative path), `section`, `priority` (lower first), `row` and `col` (1-based, optional), `icon`, `color`.
-- **Icons:** a path ending in .png, .jpg, .webp, .svg, or .ico loads the file (relative to the config's folder), scaled to fit the slot, aspect ratio kept. Other strings are bundled icon names or emoji.
-- **Button:** `name`, plus either one `run` or `options`. Each option except the last has `when` (`command` plus `exitCode`, `stdoutEquals`, or `stdoutContains`) and sets its own label, icon, color, and run.
-- **Run:** `command`, `cwd`, `env`, `target` (new tab or named existing tab), `onClose` (`"kill"` default, or `"keep"`).
-- **Tab:** `name`, `icon`, `color`, and either one terminal or `subtabs`.
-- **Subtab nodes:** `{ "ref": "<id or relative path>" }` (id first, then path with or without .json), or an inline terminal definition.
-- **contextMenu:** `edit`, `refresh`, `items` (name, action, target).
-- **Settings config:** `type: "settings"`, tabs in a left list, collapsible sections, fields with `name`, `get`, `set`, optional `save`.
-- **`guise.sections.json`** (config root):
+- [x] **Reload storm and repeated `when` runs.** `src-tauri/src/watcher.rs` watches the whole config tree for any file. Every reload redraws the dashboard and re-runs all multi-option `when` commands (`src/dashboard.ts`); a condition that writes into the config folder loops. Filter events to `*.json`. *Partial: events are filtered to `*.json`, but every reload still re-runs `when` commands.*
+- [x] **Settings file next to the exe.** `GUIse.settings.json` is written in `exe_dir()`, which fails for MSI installs under Program Files. Use the app-data dir, or fall back to it when not writable.
+- [x] **Timeout kills only `cmd.exe`.** `run_shell` in `choice.rs` leaves grandchildren holding the stdout pipe, so the reader thread leaks. Kill the process tree (Job Object or `taskkill /T`).
+- [x] **Blocking commands on the main thread.** `terminal_open`, `load_configs`, `read_config`, `save_config`, `save_config_as`, `read_icon` are sync Tauri commands. Make them `async` with `spawn_blocking`.
+- [x] **Resizes lost during startup.** `src/terminal.ts` ignores `onResize` until `opened` is set, so the PTY can keep a stale size. Send the current size once after `opened = true`.
+- [x] **`set` value ending in `\`.** `set_command` in `src-tauri/src/fields.rs` yields `"C:\dir\"`, which argument parsing reads as an escaped quote. Escape or strip the trailing backslash.
+- [x] **Watcher edge cases.** `watch()` fails permanently if the config folder is missing at startup, and events between the first `loadConfigs()` and `listen("configs-changed")` in `src/main.ts` can be missed. Retry the watch; register the listener before the first load.
 
-```json
-{
-  "sections": [
-    { "name": "Servers" },
-    { "name": "Tools", "equalSpacing": true }
-  ]
-}
-```
+## Low and hardening
 
-Plain strings are also accepted as section names.
-
-## GUIse settings (app-level)
-
-- `maxColumns` (default 4), `buttonWidth`, `buttonHeight`, `gap`.
-- `configFolder` (default `configs`), stored in `GUIse.settings.json` next to the exe. Not read as a config.
-- Folder picker and a "Move configs" action (copies the folder, switches the setting, keeps originals).
-- One field per UI color, applied as CSS variables.
-
-## Section order
-
-1. Listed sections, in file order.
-2. Unknown section names, in first-seen order.
-3. `Others` (configs with no section), always last.
-
-Empty sections are hidden.
-
-## Layout algorithm (per section, `layout.rs`)
-
-1. Sort buttons by priority (missing priority goes last, in load order).
-2. Group explicitly placed buttons (`row` set) by row, sorted by `col` (missing `col` means column 1).
-3. If a row has more than `maxColumns` buttons, the extras wrap to a new row directly below, starting at column 1, keeping order.
-4. A chunk with any column greater than `maxColumns` is compacted to columns 1..n, dropping gaps.
-5. Otherwise the chunk keeps its columns. A lone button at column 3 leaves columns 1 and 2 empty.
-6. Unplaced buttons (no `row`) take the first free cell, scanning rows top to bottom and columns left to right, never beyond `maxColumns`. A button with `col` but no `row` uses the first row where that column is free.
-7. Rows with no buttons are not rendered. Blank columns inside a rendered row stay as space.
-8. Equal-spacing sections ignore `row` and `col`. Buttons in priority order fill rows of up to `maxColumns`, each row centered with even gaps, fixed size.
-
-## Steps
-
-0. **Machine check (do first).**
-   - 0a. Verify Node.js LTS (20+) with npm, Rust on the stable MSVC toolchain, Visual Studio Build Tools with the "Desktop development with C++" workload and Windows SDK, and the WebView2 runtime (registry key `HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`). Git is optional.
-   - 0b. Check with `node -v`, `npm -v`, `rustc -V`, `cargo -V`, and `rustup show active-toolchain` (must show msvc). Install missing items with winget.
-   - 0c. Outside the repo, in `%TEMP%\guise-smoke`, scaffold a Tauri 2 hello-world. Run `npm run tauri dev`, then `npm run tauri build`, then `cargo add portable-pty` to confirm it compiles. Delete the temp folder afterwards.
-   - 0d. Proceed only if 0c passes.
-1. Scaffold Tauri 2 in the repo root (vanilla TypeScript and Vite). Shell with a left bar (Dashboard, Settings) and a top tab bar. *Depends on 0.*
-2. Config system in Rust: recursive scan, serde schema, sections loader (string or object entries), per-file validation errors, duplicate id detection, file watcher, `GUIse.settings.json` loader. *Depends on 1.*
-3. `layout.rs`: pure placement and section-order functions, no I/O, unit-tested. *Depends on 2.*
-4. Terminal engine in Rust: portable-pty (ConPTY on Windows), output streamed to xterm.js, resize and write, kill or keep on close. *Parallel with 2 and 3.*
-5. Tabs UI: one terminal or a group of subtabs, `ref` resolution, inline nodes, names, icons, colors. *Depends on 4.*
-6. Icon loader: scaled image files, bundled icon names, emoji fallback. *Parallel with 5.*
-7. Dashboard: renders sections from the layout module, sized from `buttonWidth`, `buttonHeight`, `gap`. Multi-option buttons evaluate `when` commands in the background with a 5 s timeout and show the first true option. *Depends on 3, 5, 6.*
-8. Right-click menu: Edit (opens config in a tab, Save and Save As, live reload), Refresh, custom items. Each can be disabled or overridden. *Depends on 7.*
-9. Settings page: collapsible sections, field types text, number, toggle, select, with per-field, per-section, and global save. Built-in "GUIse settings" tab. *Depends on 2; parallel with 7 and 8.*
-10. Packaging: NSIS installer, portable exe, bundled icons, `configs/` next to the exe. *Depends on 1 to 9.*
-11. README: install steps, verified toolchain versions, config reference, layout rules. *Parallel with 10.*
-
-## Relevant files (to create)
-
-- `src-tauri\src\layout.rs`, `config.rs`, `terminal.rs`, `runner.rs`, `settings.rs`
-- `src\main.ts`, `dashboard.ts`, `tabs.ts`, `settings.ts`, `contextMenu.ts`, `icons.ts`, `theme.css`
-- `configs\examples\`: examples for sections, equal spacing, column gaps, overflow, `ref`, inline nodes, settings page
-- `README.md` (exists, currently only a title)
-
-## Verification
-
-1. `cargo test` for layout:
-   - a lone button at column 3 leaves columns 1 and 2 empty;
-   - empty rows are not rendered;
-   - a column beyond `maxColumns` compacts the chunk;
-   - more than `maxColumns` buttons overflow to the next row;
-   - unplaced buttons fill the first free cell;
-   - equal spacing ignores `col` and wraps at `maxColumns`.
-2. `cargo test` for config: parsing, validation errors, `ref` resolution (id, path, missing), conditions (exit code, equals, contains, fallback), section order, priority tie-breaks.
-3. Launch with the examples and compare the grid with the layout cases.
-4. Change `maxColumns` and button size in settings; the grid updates without restart.
-5. A PNG and an SVG icon scale to fit.
-6. A multi-option button flips its label after Refresh when the script output changes.
-7. Three subtab shells: `"kill"` leaves no orphan processes; `"keep"` leaves the process running.
-8. Edit with Save, Save As, and live reload. Setting Edit to `false` removes it.
-9. Per-field, per-section, and global save each pass the value to `set`.
-10. Move configs to a second folder, restart, and confirm they load.
-11. Cold start under about 500 ms; RAM with 10 terminal tabs recorded.
-12. Run the portable exe from a folder with `configs/` beside it.
-
-## Decisions
-
-- Configs are JSON. Relative paths (icons, `ref`, `cwd`) resolve from the config's folder.
-- Missing `priority` goes after prioritized configs, in load order.
-- Conditions time out after 5 s and count as false. Command output is trimmed.
-- Layout settings are global. Only equal spacing is set per section.
-- Out of scope for v1: SSH, session restore, plugins, drag-and-drop layout editing.
-
-## Open considerations
-
-1. Overflow buttons: wrap to column 1 of the next row (current rule), or keep their column numbers where possible.
-2. Moving configs: copy and keep originals (recommended), or move and delete.
-3. Sections file name: `guise.sections.json` is proposed.
-4. Condition commands run without a visible terminal, so scripts that need interactive input should not be conditions.
+- [x] **IPC surface.** `read_field`, `write_field`, `choose_option`, `run_background`, `terminal_open`, `read_icon` accept any command, folder, or path from the webview (`read_icon` reads any image-extension file, absolute paths included). `csp` is `null` and `withGlobalTauri` is `true`. No injection path found today; set a CSP and drop `withGlobalTauri` if unused. *Done: CSP set and `withGlobalTauri` is `false`. Partial: `read_icon` still accepts absolute paths.*
+- [x] **Unused opener plugin.** `tauri-plugin-opener` and `opener:default` are registered but never used. Remove them.
+- [x] **Unbounded settings.** `maxColumns` has no upper bound and `layout.rs` allocates `vec![None; max]` per row. Clamp it.
+- [x] **`choose()` runs every condition** in parallel even when an earlier one is true. Consider sequential short-circuit for side-effecting conditions.
+- [x] **Editor saves are not atomic.** `fs::write` truncates then writes, so a watcher reload mid-write can read a partial file. Write a temp file and rename.
+- [x] **Tab targeting by title.** `openRun` in `src/tabs.ts` matches an existing tab by `title` only, so it can hit a tab from another source with the same name. *Partial: `run:` tabs are excluded. Title matching is kept because `docs/CONFIGURATION.md` describes targeting an existing tab by name.*
+- [x] **Hardcoded terminal theme.** The xterm theme in `src/terminal.ts` ignores the UI color settings.
+- [ ] **Missing planned feature.** Settings has a text field for the config folder; the folder picker and "Move configs" action are not implemented.
+- [x] **Poisoned-mutex panics.** `settings.lock().unwrap()` in `src-tauri/src/lib.rs` can panic in the watcher thread.
+- [x] **`.gitignore` is a Python template.** Replace with entries for this project (`node_modules/`, `dist/`, `src-tauri/target/`, `GUIse.settings.json`) and drop patterns that can hide real folders (`build/`, `lib/`).

@@ -25,9 +25,12 @@ pub fn data_url(base_dir: &Path, icon: &str) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+// Runs off the main thread, since reading a large image can take a while.
 #[tauri::command]
-pub fn read_icon(base_dir: String, icon: String) -> Result<String, String> {
-    data_url(Path::new(&base_dir), &icon)
+pub async fn read_icon(base_dir: String, icon: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || data_url(Path::new(&base_dir), &icon))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
 }
 
 #[cfg(test)]

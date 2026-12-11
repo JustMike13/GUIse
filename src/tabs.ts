@@ -100,8 +100,9 @@ export function openRun({ run, title, icon, color, baseDir }: RunRequest): void 
   const spec: SubtabSpec = { label: run.name ?? title, run, baseDir };
   const target = run.target?.trim();
   if (target && target !== "new") {
+    // Ad-hoc run tabs are titled by their run name, so they are never reused as a target.
     const existing = Array.from(openTabs.values()).find(
-      (tab) => tab.title === target && tab.subtabs.length > 0,
+      (tab) => tab.title === target && tab.subtabs.length > 0 && !tab.key.startsWith("run:"),
     );
     if (existing) {
       showSubtab(existing, addSubtab(existing, spec));

@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 pub const SETTINGS_FILE: &str = "GUIse.settings.json";
 
+// Upper bound for maxColumns, so a bad value cannot make the layout allocate without limit.
+pub const MAX_COLUMNS: u32 = 12;
+
 // Keys of `colors` and the UI colors they set. Other keys are rejected.
 pub const COLOR_KEYS: [&str; 7] = ["background", "foreground", "sidebar", "tab", "tabActive", "accent", "muted"];
 
@@ -85,12 +88,15 @@ fn validate(settings: AppSettings) -> Result<AppSettings, String> {
 pub fn save(path: &Path, settings: &AppSettings) -> Result<(), String> {
     check(settings)?;
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
     fs::write(path, format!("{text}\n")).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub fn check(settings: &AppSettings) -> Result<(), String> {
-    if settings.max_columns == 0 {
-        return Err("maxColumns must be 1 or greater".into());
+    if settings.max_columns == 0 || settings.max_columns > MAX_COLUMNS {
+        return Err(format!("maxColumns must be between 1 and {MAX_COLUMNS}"));
     }
     if settings.button_width == 0 || settings.button_height == 0 {
         return Err("buttonWidth and buttonHeight must be 1 or greater".into());
@@ -143,6 +149,12 @@ mod tests {
         let loaded = parse(r#"{ "maxColumns": 0 }"#);
         assert!(loaded.error.is_some());
         assert_eq!(loaded.settings, AppSettings::default());
+    }
+
+    #[test]
+    fn max_columns_is_capped() {
+        assert!(parse(r#"{ "maxColumns": 12 }"#).error.is_none());
+        assert!(parse(r#"{ "maxColumns": 13 }"#).error.is_some());
     }
 
     #[test]

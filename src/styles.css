@@ -89,6 +89,17 @@ body {
   margin-top: 12px;
 }
 
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .dash-section h2 {
   margin: 0 0 8px;
   font-size: 1.1em;

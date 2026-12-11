@@ -6,7 +6,7 @@ use std::thread;
 
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::config::{OnClose, Run};
 use crate::runner;
@@ -134,19 +134,29 @@ impl Terminals {
             .ok_or_else(|| format!("no terminal '{id}'"))?;
         session.killer.kill().map_err(|e| e.to_string())
     }
+
+    /// Drops a session whose process has exited, which closes its PTY.
+    fn forget(&self, id: &str) {
+        let _ = self.sessions.lock().ok().and_then(|mut sessions| sessions.remove(id));
+    }
 }
 
+// Spawning the PTY can take a moment, so it runs off the main thread.
 #[tauri::command]
-pub fn terminal_open(
+pub async fn terminal_open(
     app: AppHandle,
-    terminals: State<Terminals>,
     id: String,
     run: Run,
     base_dir: String,
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    terminals.open(app, id, &run, Path::new(&base_dir), cols, rows)
+    tauri::async_runtime::spawn_blocking(move || {
+        let terminals = app.state::<Terminals>();
+        terminals.open(app.clone(), id, &run, Path::new(&base_dir), cols, rows)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
 }
 
 #[tauri::command]
@@ -253,7 +263,8 @@ fn spawn_output_thread(app: AppHandle, id: String, mut reader: Box<dyn Read + Se
 fn spawn_exit_thread(app: AppHandle, id: String, mut child: Box<dyn Child + Send + Sync>) {
     thread::spawn(move || {
         let code = child.wait().ok().map(|status| status.exit_code());
-        let _ = app.emit(EXIT_EVENT, ExitEvent { id, code });
+        let _ = app.emit(EXIT_EVENT, ExitEvent { id: id.clone(), code });
+        app.state::<Terminals>().forget(&id);
     });
 }
 

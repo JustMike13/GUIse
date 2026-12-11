@@ -30,6 +30,10 @@ fn set_command(command: &str, value: &str) -> Result<String, String> {
     if value.contains(['"', '%', '\n', '\r']) {
         return Err("value must not contain quotes, % or line breaks".into());
     }
+    // A trailing backslash would escape the closing quote for the receiving program.
+    if value.ends_with('\\') {
+        return Err("value must not end with a backslash".into());
+    }
     Ok(format!("{command} \"{value}\""))
 }
 
@@ -55,6 +59,7 @@ mod tests {
         assert!(set_command("x", "a\"b").is_err());
         assert!(set_command("x", "%PATH%").is_err());
         assert!(set_command("x", "a\nb").is_err());
+        assert!(set_command("x", "C:\\dir\\").is_err());
     }
 
     #[test]

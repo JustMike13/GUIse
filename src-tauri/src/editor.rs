@@ -23,7 +23,17 @@ pub fn read(root: &Path, file: &Path) -> Result<String, String> {
 pub fn save(root: &Path, file: &Path, text: &str) -> Result<(), String> {
     config::parse_config(text)?;
     inside_root(root, file)?;
-    fs::write(file, text).map_err(|e| format!("cannot write file: {e}"))
+    write_atomic(file, text)
+}
+
+// Writes a temp file beside the target and renames it over, so a reader never sees a partial file.
+fn write_atomic(file: &Path, text: &str) -> Result<(), String> {
+    let tmp = file.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|e| format!("cannot write file: {e}"))?;
+    fs::rename(&tmp, file).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("cannot write file: {e}")
+    })
 }
 
 // Creates a new config in `dir`. An existing file is never replaced.
@@ -102,6 +112,18 @@ mod tests {
         let saved = save_as(&root, &root, "copy", BUTTON).unwrap();
         assert_eq!(fs::read_to_string(&saved).unwrap(), BUTTON);
         assert_eq!(fs::read_to_string(root.join("web.json")).unwrap(), BUTTON);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_replaces_the_file_and_leaves_no_temp_file() {
+        let root = temp_root();
+        let file = root.join("web.json");
+        fs::write(&file, BUTTON).unwrap();
+        let updated = BUTTON.replace("Web", "Site");
+        save(&root, &file, &updated).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), updated);
+        assert!(!root.join("web.json.tmp").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

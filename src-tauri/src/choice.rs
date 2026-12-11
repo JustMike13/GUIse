@@ -1,6 +1,6 @@
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,18 +9,11 @@ use crate::config::Condition;
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 
-// Evaluates every `when` in parallel and returns the first option that holds. The last option is the fallback.
+// Checks `when` conditions in order and stops at the first option that holds, so later commands never run. The last option is the fallback.
 pub fn choose(base: &Path, conditions: &[Option<Condition>]) -> usize {
-    let verdicts: Vec<bool> = thread::scope(|scope| {
-        let handles: Vec<_> = conditions
-            .iter()
-            .map(|when| scope.spawn(move || when.as_ref().is_some_and(|w| holds(w, base, TIMEOUT))))
-            .collect();
-        handles.into_iter().map(|handle| handle.join().unwrap_or(false)).collect()
-    });
-    verdicts
+    conditions
         .iter()
-        .position(|&ok| ok)
+        .position(|when| when.as_ref().is_some_and(|w| holds(w, base, TIMEOUT)))
         .unwrap_or(conditions.len().saturating_sub(1))
 }
 
@@ -67,12 +60,33 @@ pub fn run_shell(command: &str, base: &Path, timeout: Duration) -> Option<(Optio
             Err(_) => return None,
         }
         if started.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_tree(&mut child);
             return None;
         }
         thread::sleep(POLL);
     }
+}
+
+// Ends the shell and every process it started, so no grandchild keeps the output pipe open.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        // The shell leads its own process group (see shell), so a negative pid reaches its children.
+        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(windows)]
@@ -80,14 +94,17 @@ pub fn shell(command: &str) -> Command {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut cmd = Command::new("cmd");
-    cmd.raw_arg(format!("/C {command}")).creation_flags(CREATE_NO_WINDOW);
+    // /S keeps a quoted program path intact under cmd's quote stripping.
+    cmd.raw_arg(format!("/S /C \"{command}\"")).creation_flags(CREATE_NO_WINDOW);
     cmd
 }
 
 #[cfg(not(windows))]
 pub fn shell(command: &str) -> Command {
+    use std::os::unix::process::CommandExt;
     let mut cmd = Command::new("sh");
-    cmd.arg("-c").arg(command);
+    // A group of its own lets a timeout kill the whole tree (see kill_tree).
+    cmd.arg("-c").arg(command).process_group(0);
     cmd
 }
 
@@ -134,6 +151,16 @@ mod tests {
     fn command_output_is_checked() {
         let w = Condition { stdout_equals: Some("ready".into()), ..when("echo ready") };
         assert!(holds(&w, base(), TIMEOUT));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quoted_program_path_runs() {
+        let cmd_exe = std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".into());
+        let command = format!("\"{cmd_exe}\" /C \"echo quoted_ok\"");
+        let (code, stdout) = run_shell(&command, base(), TIMEOUT).unwrap();
+        assert_eq!(code, Some(0));
+        assert!(stdout.contains("quoted_ok"), "{stdout}");
     }
 
     #[test]
