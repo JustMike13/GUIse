@@ -1,10 +1,10 @@
 # GUIse configuration reference
 
-Buttons, tabs, sections, and the settings page are JSON files in the config folder. App settings live in `GUIse.settings.json` next to the exe.
+Buttons, tabs, sections, and the settings page are JSON files in the config folder. App settings live in `GUIse.settings.json` in the app data folder (`%APPDATA%\com.guise.app`).
 
 ## App settings: GUIse.settings.json
 
-The file sits next to the exe. It is optional. Missing values use the defaults. The settings page writes it.
+The file sits in `%APPDATA%\com.guise.app`. A file left next to the exe by an older version is read until the new one exists. It is optional. Missing values use the defaults. The settings page writes it.
 
 ```json
 {
@@ -12,7 +12,7 @@ The file sits next to the exe. It is optional. Missing values use the defaults. 
   "buttonWidth": 140,
   "buttonHeight": 90,
   "gap": 8,
-  "configFolder": "configs",
+  "configFolder": "",
   "colors": { "background": "#1e1e1e", "accent": "#0e639c" }
 }
 ```
@@ -23,7 +23,7 @@ The file sits next to the exe. It is optional. Missing values use the defaults. 
 | `buttonWidth` | 140 | Button width in pixels. Must be 1 or more. |
 | `buttonHeight` | 90 | Button height in pixels. Must be 1 or more. |
 | `gap` | 8 | Space between buttons in pixels. |
-| `configFolder` | `configs` | Config root. An absolute path is used as is. A relative path is resolved from the exe folder. Takes effect after restart. |
+| `configFolder` | (empty) | Config root. Empty, or `configs`, uses `%APPDATA%\com.guise.app\configs`, which is filled from the bundled examples the first time it is missing and never overwritten afterwards. An absolute path is used as is. Any other relative path is resolved from the exe folder (use `.\configs` for a `configs` folder beside the exe). Takes effect after restart. |
 | `colors` | (none) | Optional UI colors. Keys: `background`, `foreground`, `sidebar`, `tab`, `tabActive`, `accent`, `muted`. Values: hex `#rgb` or `#rrggbb`. Unknown keys are rejected. |
 
 An invalid settings file falls back to the defaults and reports the error.

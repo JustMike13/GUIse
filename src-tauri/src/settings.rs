@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 pub const SETTINGS_FILE: &str = "GUIse.settings.json";
 
+// Subfolder of the app data folder that holds the configs by default.
+pub const DEFAULT_FOLDER: &str = "configs";
+
 // Upper bound for maxColumns, so a bad value cannot make the layout allocate without limit.
 pub const MAX_COLUMNS: u32 = 12;
 
@@ -19,6 +22,7 @@ pub struct AppSettings {
     pub button_width: u32,
     pub button_height: u32,
     pub gap: u32,
+    // Empty means the default folder in the app data folder.
     pub config_folder: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub colors: BTreeMap<String, String>,
@@ -31,7 +35,7 @@ impl Default for AppSettings {
             button_width: 140,
             button_height: 90,
             gap: 8,
-            config_folder: "configs".into(),
+            config_folder: String::new(),
             colors: BTreeMap::new(),
         }
     }
@@ -101,9 +105,6 @@ pub fn check(settings: &AppSettings) -> Result<(), String> {
     if settings.button_width == 0 || settings.button_height == 0 {
         return Err("buttonWidth and buttonHeight must be 1 or greater".into());
     }
-    if settings.config_folder.trim().is_empty() {
-        return Err("configFolder must not be empty".into());
-    }
     for (key, value) in &settings.colors {
         if !COLOR_KEYS.contains(&key.as_str()) {
             return Err(format!("unknown color '{key}'"));
@@ -123,13 +124,48 @@ fn is_hex_color(value: &str) -> bool {
     matches!(digits.len(), 3 | 6) && digits.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-pub fn resolve_folder(base: &Path, config_folder: &str) -> PathBuf {
-    let folder = PathBuf::from(config_folder);
+// Empty, or the old default "configs", selects `default_dir`. Other relative paths resolve from `base`.
+pub fn resolve_folder(base: &Path, default_dir: &Path, config_folder: &str) -> PathBuf {
+    let value = config_folder.trim();
+    if value.is_empty() || value == DEFAULT_FOLDER {
+        return default_dir.to_path_buf();
+    }
+    let folder = PathBuf::from(value);
     if folder.is_absolute() {
         folder
     } else {
         base.join(folder)
     }
+}
+
+// Fills `dest` from `bundled` the first time `dest` is missing. An existing folder is never touched.
+pub fn seed_configs(bundled: &Path, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        return Ok(());
+    }
+    let fail = |e: std::io::Error| format!("cannot create {}: {e}", dest.display());
+    // Copy aside and rename, so an interrupted copy is retried instead of leaving a partial folder.
+    let staging = dest.with_extension("seeding");
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).map_err(fail)?;
+    if bundled.is_dir() {
+        copy_missing(bundled, &staging).map_err(fail)?;
+    }
+    fs::rename(&staging, dest).map_err(fail)
+}
+
+fn copy_missing(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            fs::create_dir_all(&target)?;
+            copy_missing(&entry.path(), &target)?;
+        } else if !target.exists() {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -141,7 +177,7 @@ mod tests {
         let loaded = parse(r#"{ "maxColumns": 6 }"#);
         assert!(loaded.error.is_none());
         assert_eq!(loaded.settings.max_columns, 6);
-        assert_eq!(loaded.settings.config_folder, "configs");
+        assert_eq!(loaded.settings.config_folder, "");
     }
 
     #[test]
@@ -186,8 +222,49 @@ mod tests {
     }
 
     #[test]
-    fn relative_folder_resolves_against_base() {
+    fn folder_resolves_to_default_or_base() {
         let base = Path::new("C:/app");
-        assert_eq!(resolve_folder(base, "configs"), base.join("configs"));
+        let default = Path::new("C:/data/configs");
+        assert_eq!(resolve_folder(base, default, ""), default);
+        assert_eq!(resolve_folder(base, default, " configs "), default);
+        assert_eq!(resolve_folder(base, default, "mine"), base.join("mine"));
+        assert_eq!(resolve_folder(base, default, "D:/my configs"), Path::new("D:/my configs"));
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("guise-settings-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn seed_copies_bundled_configs_once_and_never_overwrites() {
+        let root = temp_dir("seed");
+        let bundled = root.join("bundled");
+        fs::create_dir_all(bundled.join("examples")).unwrap();
+        fs::write(bundled.join("examples").join("hello.json"), "original").unwrap();
+        let dest = root.join("data").join("configs");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+
+        seed_configs(&bundled, &dest).unwrap();
+        let copied = dest.join("examples").join("hello.json");
+        assert_eq!(fs::read_to_string(&copied).unwrap(), "original");
+        assert!(!root.join("data").join("configs.seeding").exists());
+
+        fs::write(&copied, "edited").unwrap();
+        fs::write(bundled.join("examples").join("hello.json"), "updated").unwrap();
+        seed_configs(&bundled, &dest).unwrap();
+        assert_eq!(fs::read_to_string(&copied).unwrap(), "edited");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn seed_creates_an_empty_folder_when_nothing_is_bundled() {
+        let root = temp_dir("seed-empty");
+        let dest = root.join("configs");
+        seed_configs(&root.join("missing"), &dest).unwrap();
+        assert!(dest.is_dir());
+        let _ = fs::remove_dir_all(&root);
     }
 }

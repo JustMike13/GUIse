@@ -358,8 +358,7 @@ pub fn load_folder(root: &Path) -> ConfigSet {
 
     let mut rejected = vec![false; candidates.len()];
     {
-        let index: HashMap<&str, usize> =
-            candidates.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
+        let index = ref_index(&candidates);
         for (i, candidate) in candidates.iter().enumerate() {
             let ConfigKind::Tab(tab) = &candidate.kind else { continue };
             let TabContent::Subtabs(nodes) = &tab.content else { continue };
@@ -440,18 +439,35 @@ fn strip_json(s: &str) -> &str {
     s.strip_suffix(".json").unwrap_or(s)
 }
 
-fn resolve_ref(reference: &str, index: &HashMap<&str, usize>) -> Option<usize> {
-    let normalized = reference.trim().replace('\\', "/");
-    let normalized = normalized.trim_start_matches("./");
-    if let Some(&i) = index.get(normalized) {
-        return Some(i);
+// Maps each config's id and relative path to its position. A key that two configs share maps to None.
+fn ref_index(candidates: &[Candidate]) -> HashMap<&str, Option<usize>> {
+    let mut index: HashMap<&str, Option<usize>> = HashMap::new();
+    for (i, candidate) in candidates.iter().enumerate() {
+        let mut keys = vec![candidate.id.as_str()];
+        if candidate.rel != candidate.id {
+            keys.push(candidate.rel.as_str());
+        }
+        for key in keys {
+            index.entry(key).and_modify(|slot| *slot = None).or_insert(Some(i));
+        }
     }
-    index.get(strip_json(normalized)).copied()
+    index
 }
 
-fn check_ref(reference: &str, index: &HashMap<&str, usize>, candidates: &[Candidate]) -> Result<(), String> {
-    let i = resolve_ref(reference, index)
-        .ok_or_else(|| format!("subtab ref '{reference}' does not match any config id or path"))?;
+// Tries the reference as written, then without ".json". Errors when nothing or more than one config matches.
+fn resolve_ref(reference: &str, index: &HashMap<&str, Option<usize>>) -> Result<usize, String> {
+    let normalized = reference.trim().replace('\\', "/");
+    let normalized = normalized.trim_start_matches("./");
+    let found = index
+        .get(normalized)
+        .or_else(|| index.get(strip_json(normalized)))
+        .copied();
+    let slot = found.ok_or_else(|| format!("subtab ref '{reference}' does not match any config id or path"))?;
+    slot.ok_or_else(|| format!("subtab ref '{reference}' matches more than one config"))
+}
+
+fn check_ref(reference: &str, index: &HashMap<&str, Option<usize>>, candidates: &[Candidate]) -> Result<(), String> {
+    let i = resolve_ref(reference, index)?;
     match &candidates[i].kind {
         ConfigKind::Button(Button { action: ButtonAction::Run(run), .. }) if !run.background => Ok(()),
         _ => Err(format!(
@@ -918,6 +934,27 @@ mod tests {
             },
             other => panic!("expected tab, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn ref_by_path_works_for_config_with_explicit_id() {
+        let dir = TestDir::new();
+        dir.write("servers/web.json", r#"{ "id": "web", "name": "Web", "run": { "command": "npm run dev" } }"#);
+        dir.write("tab.json", r#"{ "name": "T", "subtabs": [ { "ref": "servers/web" }, { "ref": "web" } ] }"#);
+        let set = dir.load();
+        assert!(set.errors.is_empty(), "{:?}", set.errors);
+        assert!(find(&set, "tab").is_some());
+    }
+
+    #[test]
+    fn ambiguous_ref_rejects_tab() {
+        let dir = TestDir::new();
+        dir.write("a.json", r#"{ "id": "shared", "name": "A", "run": { "command": "a" } }"#);
+        dir.write("shared.json", r#"{ "id": "other", "name": "B", "run": { "command": "b" } }"#);
+        dir.write("tab.json", r#"{ "name": "T", "subtabs": [ { "ref": "shared" } ] }"#);
+        let set = dir.load();
+        assert!(find(&set, "tab").is_none());
+        assert!(set.errors.iter().any(|e| e.message.contains("more than one config")), "{:?}", set.errors);
     }
 
     #[test]

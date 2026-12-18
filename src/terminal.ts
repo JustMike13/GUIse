@@ -30,7 +30,7 @@ export class TerminalPane {
   private readonly term: Terminal;
   private readonly fit = new FitAddon();
   private readonly observer: ResizeObserver;
-  private started = false;
+  private startup: Promise<void> | null = null;
   private opened = false;
   private finished = false;
 
@@ -91,7 +91,7 @@ export class TerminalPane {
   show(): void {
     this.element.classList.add("active");
     this.refit();
-    if (!this.started) void this.start();
+    if (!this.startup) this.startup = this.start();
     this.term.focus();
   }
 
@@ -112,6 +112,8 @@ export class TerminalPane {
   async dispose(): Promise<void> {
     panes.delete(this.id);
     this.observer.disconnect();
+    // A start still in flight must finish first, or its PTY would never be closed.
+    if (this.startup) await this.startup;
     if (this.opened) await invoke("terminal_close", { id: this.id }).catch(() => {});
     this.term.dispose();
     this.element.remove();
@@ -122,7 +124,6 @@ export class TerminalPane {
   }
 
   private async start(): Promise<void> {
-    this.started = true;
     this.fit.fit();
     try {
       await invoke("terminal_open", {

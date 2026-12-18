@@ -1,12 +1,12 @@
 import "./styles.css";
 import { listen } from "@tauri-apps/api/event";
 import { loadConfigs, type ConfigSet } from "./configs";
-import { loadAppSettings, renderDashboard, renderNotices, type AppSettings } from "./dashboard";
+import { loadAppSettings, renderDashboard, renderNotices, type AppSettings, type Notice } from "./dashboard";
 import { reloadEditors } from "./editor";
 import { renderSettings, applyColors } from "./settings";
 import { initTerminalEvents } from "./terminal";
 import { activate } from "./tabs";
-import type { ViewName } from "./views";
+import { isShown, type ViewName } from "./views";
 
 const dashboard = document.getElementById("dashboard")!;
 const settingsRoot = document.getElementById("settings")!;
@@ -23,9 +23,12 @@ function showConfigs(set: ConfigSet): void {
   current = set;
   drawDashboard();
   for (const error of set.errors) console.warn(`${error.path}: ${error.message}`);
-  const messages = set.errors.map((error) => `${error.path}: ${error.message}`);
-  if (settingsError) messages.unshift(`GUIse settings: ${settingsError}`);
-  renderNotices(messages);
+  const notices: Notice[] = set.errors.map((error) => ({
+    message: `${error.path}: ${error.message}`,
+    file: error.path.toLowerCase().endsWith(".json") ? error.path : null,
+  }));
+  if (settingsError) notices.unshift({ message: `GUIse settings: ${settingsError}`, file: null });
+  renderNotices(notices);
   void reloadEditors();
 }
 
@@ -53,7 +56,8 @@ async function start(): Promise<void> {
   // Listen before the first load, so a change made during startup is not missed.
   await listen<ConfigSet>("configs-changed", (e) => {
     showConfigs(e.payload);
-    void renderSettings(settingsRoot, current, settings, onAppChange);
+    // Building the page runs its get commands, so rebuild it only while it is on screen.
+    if (isShown("settings")) void renderSettings(settingsRoot, current, settings, onAppChange);
   });
   showConfigs(await loadConfigs());
 }

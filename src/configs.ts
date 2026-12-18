@@ -128,11 +128,11 @@ export function tabEntries(set: ConfigSet): TabEntry[] {
   return set.configs.filter((c): c is TabEntry => c.kind.type === "tab");
 }
 
-// Mirrors the Rust lookup: id first, then the same reference without ".json".
+// Matches an id or relative path as written, then without ".json" (same rule as the Rust side).
 export function findConfig(set: ConfigSet, reference: string): ConfigEntry | undefined {
   const normalized = reference.trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "");
-  const byId = (id: string) => set.configs.find((c) => c.id === id);
-  return byId(normalized) ?? byId(normalized.replace(/\.json$/, ""));
+  const find = (key: string) => set.configs.find((c) => c.id === key || c.path === key);
+  return find(normalized) ?? find(normalized.replace(/\.json$/, ""));
 }
 
 export function folderOf(file: string): string {

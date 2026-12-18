@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { folderOf, type ConfigEntry } from "./configs";
+import { folderOf } from "./configs";
 import { activate, openPanelTab } from "./tabs";
 
 interface EditorState {
@@ -12,15 +12,15 @@ interface EditorState {
 
 const editors = new Map<string, EditorState>();
 
-export async function openEditor(entry: ConfigEntry, name: string): Promise<void> {
-  const key = `edit:${entry.file}`;
+export async function openEditor(file: string, name: string): Promise<void> {
+  const key = `edit:${file}`;
   if (editors.has(key)) {
     activate(key);
     return;
   }
   let text: string;
   try {
-    text = await invoke<string>("read_config", { file: entry.file });
+    text = await invoke<string>("read_config", { file });
   } catch (error) {
     console.error(`Edit '${name}': ${String(error)}`);
     return;
@@ -47,7 +47,7 @@ export async function openEditor(entry: ConfigEntry, name: string): Promise<void
   area.value = text;
   panel.append(bar, area);
 
-  const state: EditorState = { file: entry.file, area, status, saved: text };
+  const state: EditorState = { file, area, status, saved: text };
   editors.set(key, state);
   area.addEventListener("input", () => {
     status.textContent = area.value === state.saved ? "" : "Unsaved changes";
@@ -60,7 +60,7 @@ export async function openEditor(entry: ConfigEntry, name: string): Promise<void
     title: `Edit ${name}`,
     icon: null,
     color: null,
-    iconDir: folderOf(entry.file),
+    iconDir: folderOf(file),
     panel,
     onClose: () => editors.delete(key),
   });

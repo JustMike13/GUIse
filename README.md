@@ -44,5 +44,5 @@ A minimal button config, saved as a `.json` file in the config folder:
 
 ## Notes
 
-- The bundled `configs` folder is overwritten on reinstall. Keep your own configs in the folder you set in settings, and set `configFolder` to it.
+- Your configs live in `%APPDATA%\com.guise.app\configs`. It is created from the bundled examples on first run and is never overwritten by a reinstall or upgrade. Set `configFolder` to use another folder.
 - Windows only.

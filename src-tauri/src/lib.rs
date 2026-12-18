@@ -23,6 +23,8 @@ struct AppState {
     settings: Mutex<LoadedSettings>,
     settings_file: PathBuf,
     config_root: PathBuf,
+    exe_dir: PathBuf,
+    default_folder: PathBuf,
 }
 
 impl AppState {
@@ -34,6 +36,14 @@ impl AppState {
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> LoadedSettings {
     state.settings.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+// Full path that a configFolder value resolves to, whether or not the folder exists yet.
+#[tauri::command]
+fn resolve_config_folder(state: State<AppState>, value: String) -> String {
+    settings::resolve_folder(&state.exe_dir, &state.default_folder, &value)
+        .display()
+        .to_string()
 }
 
 // Writes GUIse.settings.json and applies the values now. The config folder takes effect after restart.
@@ -136,17 +146,27 @@ pub fn run() {
             } else {
                 &settings_file
             };
-            let loaded = settings::load(source);
+            let mut loaded = settings::load(source);
             if let Some(error) = &loaded.error {
                 eprintln!("GUIse settings: {error}");
             }
-            let config_root = settings::resolve_folder(&dir, &loaded.settings.config_folder);
+            // The default configs live in the app data folder, so reinstalling never overwrites them.
+            let default_folder = app.path().app_config_dir()?.join(settings::DEFAULT_FOLDER);
+            let config_root = settings::resolve_folder(&dir, &default_folder, &loaded.settings.config_folder);
+            if config_root == default_folder {
+                if let Err(error) = settings::seed_configs(&dir.join(settings::DEFAULT_FOLDER), &default_folder) {
+                    eprintln!("GUIse configs: {error}");
+                    loaded.error.get_or_insert(error);
+                }
+            }
 
             // State is managed before the watcher starts, so its callback can read the current settings.
             app.manage(AppState {
                 settings: Mutex::new(loaded),
                 settings_file,
                 config_root: config_root.clone(),
+                exe_dir: dir,
+                default_folder,
             });
 
             let handle = app.handle().clone();
@@ -160,6 +180,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_app_settings,
+            resolve_config_folder,
             load_configs,
             read_field,
             write_field,

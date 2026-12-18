@@ -1,6 +1,7 @@
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,7 @@ pub fn matches(when: &Condition, exit_code: Option<i32>, stdout: &str) -> bool {
 }
 
 // Runs `command` through the system shell in `base`. None if it cannot start or runs past `timeout`.
+// After the shell exits, output is taken at the timeout at the latest, so a background child holding the pipe cannot block the call.
 pub fn run_shell(command: &str, base: &Path, timeout: Duration) -> Option<(Option<i32>, String)> {
     let mut child = shell(command)
         .current_dir(base)
@@ -46,16 +48,28 @@ pub fn run_shell(command: &str, base: &Path, timeout: Duration) -> Option<(Optio
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&output);
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => sink.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(&chunk[..n]),
+            }
+        }
+        let _ = done_tx.send(());
     });
 
     let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return reader.join().ok().map(|text| (status.code(), text)),
+            Ok(Some(status)) => {
+                let _ = done_rx.recv_timeout(timeout.saturating_sub(started.elapsed()));
+                let bytes = output.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                return Some((status.code(), String::from_utf8_lossy(&bytes).into_owned()));
+            }
             Ok(None) => {}
             Err(_) => return None,
         }
@@ -170,6 +184,19 @@ mod tests {
         #[cfg(not(windows))]
         let slow = "sleep 10";
         assert!(run_shell(slow, base(), Duration::from_millis(200)).is_none());
+    }
+
+    #[test]
+    fn background_child_does_not_hang_the_call() {
+        #[cfg(windows)]
+        let command = "start /b ping -n 10 127.0.0.1 & echo done";
+        #[cfg(not(windows))]
+        let command = "sleep 10 & echo done";
+        let started = Instant::now();
+        let (code, stdout) = run_shell(command, base(), Duration::from_secs(2)).expect("shell exits");
+        assert_eq!(code, Some(0));
+        assert!(stdout.contains("done"), "{stdout}");
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -34,7 +34,8 @@ interface FieldDef {
   placeholder?: string;
   note?: string;
   load: () => Promise<string>;
-  apply: (value: string) => Promise<void>;
+  // Returns the value to show and keep as saved, when it differs from the typed one.
+  apply: (value: string) => Promise<string | void>;
 }
 
 interface SectionDef {
@@ -207,10 +208,13 @@ function appTab(app: AppSettings): TabDef {
             options: [],
             scope: "section",
             note: "Applies after restart.",
-            load: async () => app.configFolder,
-            apply: (value) => saveApp((draft) => {
-              draft.configFolder = value.trim();
-            }),
+            load: () => invoke<string>("resolve_config_folder", { value: app.configFolder }),
+            apply: async (value) => {
+              await saveApp((draft) => {
+                draft.configFolder = value.trim();
+              });
+              return invoke<string>("resolve_config_folder", { value: value.trim() });
+            },
           },
         ],
       },
@@ -406,8 +410,10 @@ async function loadField(rt: FieldRuntime, id: number): Promise<void> {
 async function commit(rt: FieldRuntime, value: string): Promise<void> {
   rt.status.textContent = "Saving…";
   try {
-    await rt.def.apply(value);
-    rt.saved = value;
+    const shown = await rt.def.apply(value);
+    const next = typeof shown === "string" ? shown : value;
+    rt.write(next);
+    rt.saved = next;
     rt.status.textContent = "";
   } catch (error) {
     rt.status.textContent = messageOf(error);

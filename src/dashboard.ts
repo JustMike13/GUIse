@@ -49,17 +49,34 @@ export async function loadAppSettings(): Promise<StartupSettings> {
   return { settings, error: loaded.error };
 }
 
-// No messages hides the notice box.
-export function renderNotices(messages: string[]): void {
+export interface Notice {
+  message: string;
+  // Config file the Edit link opens, or null when the notice is not about a file.
+  file: string | null;
+}
+
+// No notices hides the notice box.
+export function renderNotices(notices: Notice[]): void {
   const box = document.getElementById("notices")!;
   box.replaceChildren(
-    ...messages.map((message) => {
+    ...notices.map((notice) => {
       const line = document.createElement("div");
-      line.textContent = message;
+      line.className = "notice";
+      const text = document.createElement("span");
+      text.textContent = notice.message;
+      line.append(text);
+      if (notice.file) {
+        const file = notice.file;
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.textContent = "Edit";
+        edit.addEventListener("click", () => void openEditor(file, file.split(/[\\/]/).pop() ?? file));
+        line.append(edit);
+      }
       return line;
     }),
   );
-  box.hidden = messages.length === 0;
+  box.hidden = notices.length === 0;
 }
 
 export function renderDashboard(
@@ -170,7 +187,7 @@ function menuChoices(entry: ConfigEntry, kind: TabConfig | ButtonConfig, ctx: Co
     choices.push({
       kind: "item",
       label: menu.edit.label ?? "Edit",
-      onSelect: () => void openEditor(entry, kind.name),
+      onSelect: () => void openEditor(entry.file, kind.name),
     });
   }
   if (menu.refresh.enabled) {

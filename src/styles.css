@@ -100,6 +100,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+.notice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
 .dash-section h2 {
   margin: 0 0 8px;
   font-size: 1.1em;
